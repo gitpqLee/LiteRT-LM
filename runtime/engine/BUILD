@@ -340,6 +340,11 @@ cc_binary(
         "//conditions:default": [],
     }) + select({
         "//conditions:default": [],
+    }) + select({
+        "//runtime/executor/npu_dsl:enabled": [
+            "//runtime/executor/npu_dsl:llm_npu_dsl_executor",
+        ],
+        "//conditions:default": [],
     }),
 )
 
