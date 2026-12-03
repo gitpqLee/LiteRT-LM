@@ -112,6 +112,9 @@ class LlmNpuDslExecutor : public LlmExecutor {
   RuntimeConfig runtime_config_;
   ProcessedTokens processed_tokens_;
   bool ran_decode_ = false;
+  // npu_dsl.trace / NPUDSL_TRACE: the ids evaluated, on stderr (the CLI hides
+  // INFO logs)
+  bool trace_ = false;
 };
 
 }  // namespace litert::lm

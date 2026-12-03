@@ -172,16 +172,20 @@ uint32_t npudsl_runner_pending_sources(const npudsl_runner * runner);
 /* Requires every source imported when the model has sources and no package was loaded. */
 int npudsl_runner_prepare(npudsl_runner * runner);
 
-/* Evaluate `n` tokens at `pos` (== npudsl_runner_position); write the last token's `n_vocab` FP32 logits.
- * n == 1 runs the decode kernel, n > 1 the prefill kernel. Argument errors leave all state unchanged. */
+/* Evaluate `n` tokens at `pos` (== npudsl_runner_position); write the last token's `n_vocab` FP32 logits (after the
+ * model's logit softcap, if it has one). n == 1 runs the decode kernel, n > 1 the prefill kernel (a prefill kernel that
+ * only fills the caches runs over the first n - 1, the decode kernel over the last). Argument errors leave all state
+ * unchanged. */
 int npudsl_runner_eval(npudsl_runner * runner, const uint32_t * tokens, size_t n, size_t pos,
                        float * logits, size_t n_vocab);
 int npudsl_runner_reset(npudsl_runner * runner);   /* all state zero again (positional states: only the positions written since the last reset), position 0; counters kept */
-/* Move back to `pos` (<= npudsl_runner_position): the state becomes exactly the state of the first `pos` tokens, as
- * if the later ones had never been evaluated. pos 0 is a reset; any other pos needs npudsl_runner_rewindable (every
- * state column indexed by position, e.g. a KV cache), else NPUDSL_ESTATE (recurrent state cannot go back). */
+/* Move back to `pos` (<= npudsl_runner_position): the state becomes the state of the first `pos` tokens, as if the
+ * later ones had never been evaluated (positional states exactly; KV caches the kernels read masked past the position
+ * keep those positions). pos 0 is a reset; any other pos needs npudsl_runner_can_rewind_to, else NPUDSL_ESTATE
+ * (recurrent state cannot go back; a sliding-window ring cannot once later positions overwrote its window). */
 int npudsl_runner_set_position(npudsl_runner * runner, size_t pos);
 int npudsl_runner_rewindable(const npudsl_runner * runner);   /* 1: set_position works for every pos; 0 before prepare */
+int npudsl_runner_can_rewind_to(const npudsl_runner * runner, size_t pos);   /* 1: set_position(pos) works now */
 /* The state at the current position as an opaque byte string (positional states: only the positions in use), to
  * restore into this runner or another of the same model later, e.g. when a host switches between conversations.
  * snapshot_bytes is the exact size of the snapshot of the current position (0 before prepare). */

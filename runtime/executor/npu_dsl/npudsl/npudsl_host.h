@@ -120,11 +120,12 @@ int npudsl_lm_append(npudsl_lm * lm, const uint32_t * tokens, size_t n);
 const float * npudsl_lm_logits(const npudsl_lm * lm);
 /* the greedy next token: the kernels' own argmax when the package has one, else the logits' (-1 without logits) */
 int64_t npudsl_lm_argmax(const npudsl_lm * lm);
-/* Back to `pos` <= position: the state of the first `pos` tokens, exactly. When every state is positional
- * (npudsl_lm_rewindable, e.g. KV caches) the runner drops the later positions; otherwise (recurrent state) the lm
- * resets and evaluates its first `pos` tokens again (a prefill of pos tokens). Logits are cleared. */
+/* Back to `pos` <= position: the state of the first `pos` tokens. When the runner can go back there
+ * (npudsl_runner_can_rewind_to: KV caches) it drops the later positions; otherwise (recurrent state, a sliding window
+ * that later tokens overwrote) the lm resets and evaluates its first `pos` tokens again (a prefill of pos tokens).
+ * Logits are cleared. */
 int npudsl_lm_rewind(npudsl_lm * lm, size_t pos);
-int npudsl_lm_rewindable(const npudsl_lm * lm);   /* 1: rewinding costs no evaluation */
+int npudsl_lm_rewindable(const npudsl_lm * lm);   /* 1: rewinding to any position costs no evaluation */
 int npudsl_lm_reset(npudsl_lm * lm);
 /* The tokens evaluated so far (npudsl_lm_position of them); valid until the next call that changes the state. */
 const uint32_t * npudsl_lm_tokens(const npudsl_lm * lm, size_t * n);

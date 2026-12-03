@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -190,6 +191,7 @@ LlmNpuDslExecutor::LlmNpuDslExecutor(const npudsl_host_api* api,
       lm_(lm),
       sequence_(api, lm),
       settings_(std::move(settings)) {
+  trace_ = !Option(settings_, "trace", "NPUDSL_TRACE").empty();
   // the engine bounds prompts and generation by the executor's context
   const uint32_t n_ctx = sequence_.n_ctx();
   if (settings_.GetMaxNumTokens() == 0 || settings_.GetMaxNumTokens() > n_ctx) {
@@ -202,6 +204,10 @@ LlmNpuDslExecutor::LlmNpuDslExecutor(const npudsl_host_api* api,
                  << (api_->lm_rewindable(lm_) ? "rewind by position"
                                               : "rewind by re-evaluation")
                  << ")";
+  if (trace_) {
+    std::cerr << "npu_dsl: running " << info->name << " from "
+              << api_->lm_origin(lm_) << ", context " << n_ctx << std::endl;
+  }
 }
 
 LlmNpuDslExecutor::~LlmNpuDslExecutor() { api_->lm_free(lm_); }
@@ -231,6 +237,13 @@ absl::Status LlmNpuDslExecutor::Prefill(
   ABSL_ASSIGN_OR_RETURN(const ::litert::TensorBuffer* ids,
                         inputs.GetTextTokenIdsPtr());
   LITERT_ASSIGN_OR_RETURN(auto span, ReferTensorBufferAsSpan<int>(*ids));
+  if (trace_) {
+    std::cerr << "npu_dsl: prefill at step " << sequence_.step() << " ids ";
+    for (size_t i = 0; i < span.size(); ++i) {
+      std::cerr << (i ? "," : "") << span[i];
+    }
+    std::cerr << std::endl;
+  }
   const absl::Status status = Check(sequence_.Prefill(span.data(), span.size()));
   SyncProcessedTokens();
   return status;
@@ -251,6 +264,10 @@ absl::StatusOr<int> LlmNpuDslExecutor::InputToken(
 absl::Status LlmNpuDslExecutor::DecodeInto(const ExecutorInputs& inputs,
                                            ::litert::TensorBuffer& out) {
   ABSL_ASSIGN_OR_RETURN(const int token, InputToken(inputs));
+  if (trace_) {
+    std::cerr << "npu_dsl: decode at step " << sequence_.step() << " id "
+              << token << std::endl;
+  }
   const float* logits = nullptr;
   const absl::Status status = Check(sequence_.Decode(token, &logits));
   SyncProcessedTokens();
