@@ -34,6 +34,7 @@ directory is one), from an existing .litertlm (--base), or from explicit options
 import argparse
 import json
 import pathlib
+import re
 import sys
 import tempfile
 
@@ -50,6 +51,8 @@ TFLITE_TYPES = (
 MODEL_TYPES = {
     "gemma4": "gemma4",
     "gemma4_text": "gemma4",
+    "gemma4_unified": "gemma4",  # the OV IR exports (Gemma4UnifiedForConditionalGeneration)
+    "gemma4_unified_text": "gemma4",
     "gemma3": "gemma3",
     "gemma3_text": "gemma3",
     "gemma3n": "gemma3n",
@@ -127,10 +130,21 @@ def hf_metadata(hf: pathlib.Path) -> dict:
   eos = ids_of(gen.get("eos_token_id", config.get("eos_token_id", text.get("eos_token_id"))))
   template = None
   if (hf / "chat_template.jinja").is_file():
-    template = (hf / "chat_template.jinja").read_text()
+    template = (hf / "chat_template.jinja").read_text(encoding="utf-8")
   elif isinstance(tok.get("chat_template"), str):
     template = tok["chat_template"]
   return {"model_type": model_type, "start": bos, "stop": eos, "template": template}
+
+
+# The engine renders the template with minijinja, which has no Python dict methods; its own rewrites
+# (runtime/components/prompt_template.cc, EditTemplateForMinijinja) cover str methods only. The Gemma-4
+# templates of the HF / OV IR exports call `message.get('key')`: `message['key']` is the same there (a
+# missing key is undefined, falsy, and iterates as empty in minijinja's lenient mode).
+_DICT_GET = re.compile(r"""\.get\(\s*('[^']*'|"[^"]*")\s*\)""")
+
+
+def for_minijinja(template: str) -> str:
+  return _DICT_GET.sub(r"[\1]", template)
 
 
 def metadata_textproto(model_type: str, start: list[int], stop: list[int],
@@ -195,10 +209,12 @@ def main() -> int:
       if not tokenizer or not pathlib.Path(tokenizer).is_file():
         parser.error(f"no tokenizer.json ({tokenizer})")
       builder.add_hf_tokenizer(tokenizer)
-      jinja = args.jinja
-      if not jinja and hf.get("template"):
+      template = (pathlib.Path(args.jinja).read_text(encoding="utf-8") if args.jinja
+                  else hf.get("template"))
+      jinja = None
+      if template:
         jinja = str(work / "chat_template.jinja")
-        pathlib.Path(jinja).write_text(hf["template"])
+        pathlib.Path(jinja).write_text(for_minijinja(template), encoding="utf-8", newline="\n")
       if args.llm_metadata:
         metadata = args.llm_metadata
       else:

@@ -54,7 +54,9 @@ std::string ExecutableDir() {
   const DWORD n = GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size()));
   if (n == 0 || n >= exe.size()) return "";
   exe.resize(n);
-  return std::filesystem::path(exe).parent_path().u8string();
+  // u8string() is std::u8string from C++20 on: copy its bytes into a std::string
+  const auto dir = std::filesystem::path(exe).parent_path().u8string();
+  return std::string(dir.begin(), dir.end());
 #else
   std::error_code ec;
   const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
