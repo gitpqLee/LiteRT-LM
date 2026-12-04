@@ -295,9 +295,14 @@ absl::Status LlmNpuDslExecutor::Decode(const ExecutorInputs& inputs,
 
 absl::StatusOr<::litert::TensorBuffer> LlmNpuDslExecutor::DecodeLogits(
     const ExecutorInputs& inputs) {
-  const int vocab = static_cast<int>(sequence_.vocab());
-  LITERT_ASSIGN_OR_RETURN(auto logits, CreateTensorBuffer<float>({1, 1, vocab}));
-  ABSL_RETURN_IF_ERROR(DecodeInto(inputs, logits));
+  if (!logits_buffer_.has_value()) {
+    const int vocab = static_cast<int>(sequence_.vocab());
+    LITERT_ASSIGN_OR_RETURN(auto logits,
+                            CreateTensorBuffer<float>({1, 1, vocab}));
+    logits_buffer_ = std::move(logits);
+  }
+  ABSL_RETURN_IF_ERROR(DecodeInto(inputs, *logits_buffer_));
+  LITERT_ASSIGN_OR_RETURN(auto logits, logits_buffer_->Duplicate());
   return logits;
 }
 

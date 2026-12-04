@@ -186,6 +186,23 @@ TEST_P(SequenceTest, TurnsKeepThePendingTokenConvention) {
 
 // RewindToCheckpoint / prefix reuse: a real step back keeps tokens[0..s) with
 // the last of them pending, whether the state rewinds or is re-evaluated.
+// Prefill's tokens only fill the state (lm_fill): nothing computes or
+// converts logits until the pending token's Decode.
+TEST_P(SequenceTest, PrefillFillsTheStateOnly) {
+  Prefill({1, 2, 3, 4, 5});
+  EXPECT_EQ(Fed(), (std::vector<int>{1, 2, 3, 4}));
+  EXPECT_EQ(api_->lm_logits(lm_), nullptr);
+  EXPECT_EQ(api_->lm_argmax(lm_), -1);
+  npudsl_counts counts{sizeof(counts), 0, 0, 0};
+  ASSERT_EQ(api_->runner_counts(api_->lm_runner(lm_), &counts), NPUDSL_OK);
+  EXPECT_EQ(counts.prefill, 1u);
+  EXPECT_EQ(counts.decode, 0u);
+  Decode(seq_->tokens()[seq_->step() - 1]);
+  ASSERT_EQ(api_->runner_counts(api_->lm_runner(lm_), &counts), NPUDSL_OK);
+  EXPECT_EQ(counts.decode, 1u);
+  EXPECT_NE(api_->lm_logits(lm_), nullptr);
+}
+
 TEST_P(SequenceTest, RewindKeepsAPrefixWithItsLastTokenPending) {
   Prefill({1, 2, 3, 4, 5, 6, 7});
   Decode(7);

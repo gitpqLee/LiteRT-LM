@@ -12,7 +12,8 @@
  *   (weights)              npudsl_runner_load_package, npudsl_runner_import of every source tensor, or
  *                          writing every npudsl_runner_weight_data region
  *   npudsl_runner_prepare  allocate state/scratch/io, build the layer table and launches
- *   npudsl_runner_eval ... / npudsl_runner_reset / npudsl_runner_set_position / npudsl_runner_snapshot, _restore
+ *   npudsl_runner_eval ... (or npudsl_runner_step + npudsl_runner_logits / npudsl_runner_last_token, and
+ *                          npudsl_runner_fill) / npudsl_runner_reset / npudsl_runner_set_position / _snapshot, _restore
  *   npudsl_runner_free
  *
  * Errors: functions returning int return NPUDSL_OK (0) or a negative NPUDSL_E*; the message is available from
@@ -30,7 +31,7 @@
 extern "C" {
 #endif
 
-#define NPUDSL_RUNNER_API_VERSION 2   /* 2: package files, set_position, snapshots */
+#define NPUDSL_RUNNER_API_VERSION 3   /* 2: package files, set_position, snapshots; 3: step, fill, logits on demand */
 
 enum {
     NPUDSL_OK = 0,
@@ -100,7 +101,8 @@ typedef struct npudsl_counts {
 typedef struct npudsl_timing {
     size_t struct_size;
     uint64_t device_us;         /* last eval: submission, wait and status check */
-    uint64_t publish_us;        /* last eval: logits copied out of NPU memory, checked and converted */
+    uint64_t publish_us;        /* last eval: logits copied out of NPU memory and checked, plus their conversion by
+                                   npudsl_runner_logits when it ran (eval converts, step leaves it to the caller) */
 } npudsl_timing;
 
 /* Where setting a runner up went (create .. prepare), for diagnostics. */
@@ -178,6 +180,15 @@ int npudsl_runner_prepare(npudsl_runner * runner);
  * unchanged. */
 int npudsl_runner_eval(npudsl_runner * runner, const uint32_t * tokens, size_t n, size_t pos,
                        float * logits, size_t n_vocab);
+/* npudsl_runner_eval without publishing: the last token's logits stay in the runner, copied out of NPU memory and
+ * checked (a nonfinite logit is NPUDSL_EDEVICE here), until npudsl_runner_logits converts them or the next evaluation,
+ * reset, rewind or restore drops them. A greedy host reads npudsl_runner_last_token instead and pays no conversion. */
+int npudsl_runner_step(npudsl_runner * runner, const uint32_t * tokens, size_t n, size_t pos);
+/* Evaluate `n` tokens at `pos` for their state only (a prompt chunk whose logits nobody reads): a prefill kernel that
+ * only fills the caches takes all n (no decode launch for the last); afterwards there are no logits and no token. */
+int npudsl_runner_fill(npudsl_runner * runner, const uint32_t * tokens, size_t n, size_t pos);
+/* The last step's (or eval's) `n_vocab` FP32 logits, after the softcap; NPUDSL_ESTATE when there are none. */
+int npudsl_runner_logits(npudsl_runner * runner, float * logits, size_t n_vocab);
 int npudsl_runner_reset(npudsl_runner * runner);   /* all state zero again (positional states: only the positions written since the last reset), position 0; counters kept */
 /* Move back to `pos` (<= npudsl_runner_position): the state becomes the state of the first `pos` tokens, as if the
  * later ones had never been evaluated (positional states exactly; KV caches the kernels read masked past the position
@@ -199,7 +210,8 @@ uint32_t npudsl_runner_n_ctx(const npudsl_runner * runner);
 int npudsl_runner_counts(const npudsl_runner * runner, npudsl_counts * out);
 int npudsl_runner_last_timing(const npudsl_runner * runner, npudsl_timing * out);
 int npudsl_runner_setup_stats(const npudsl_runner * runner, npudsl_setup_stats * out);
-/* The kernel's own argmax of the last evaluation (token_out io), or -1 if that evaluation's kernel has none. */
+/* The kernel's own argmax of the last eval or step (token_out io, before any softcap, which keeps the order), or -1
+ * if that evaluation's kernel has none or it was a fill. */
 int64_t npudsl_runner_last_token(const npudsl_runner * runner);
 uint32_t npudsl_runner_state_count(const npudsl_runner * runner);
 int npudsl_runner_state(const npudsl_runner * runner, uint32_t index, npudsl_state_info * out);

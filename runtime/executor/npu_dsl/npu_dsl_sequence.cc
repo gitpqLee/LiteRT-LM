@@ -46,7 +46,10 @@ Sequence::Error Sequence::Prefill(const int* ids, size_t n) {
   for (size_t i = fed_now; i < tokens_.size(); ++i) run.push_back(tokens_[i]);
   for (size_t i = 0; i + 1 < n; ++i) run.push_back(static_cast<uint32_t>(ids[i]));
   if (!run.empty()) {
-    const int rc = api_->lm_append(lm_, run.data(), run.size());
+    // The tokens' logits are never read (the pending one's come from the next
+    // Decode): fill the state only, no decode launch per prompt chunk.
+    const int rc = HasFill() ? api_->lm_fill(lm_, run.data(), run.size())
+                             : api_->lm_append(lm_, run.data(), run.size());
     if (rc != NPUDSL_OK) {
       // the lm keeps the chunks it completed: the context is what it evaluated
       const Error error = LmError(rc);
@@ -82,8 +85,9 @@ Sequence::Error Sequence::Decode(int id, const float** logits) {
   const uint32_t token = static_cast<uint32_t>(tokens_[fed_now]);
   const int rc = api_->lm_append(lm_, &token, 1);
   if (rc != NPUDSL_OK) return LmError(rc);
-  *logits = api_->lm_logits(lm_);
   step_ = tokens_.size() + 1;
+  *logits = api_->lm_logits(lm_);  // converted here, at the first read
+  if (!*logits) return {NPUDSL_EDEVICE, api_->lm_error(lm_)};
   return {};
 }
 

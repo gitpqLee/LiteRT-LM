@@ -112,6 +112,10 @@ class LlmNpuDslExecutor : public LlmExecutor {
   RuntimeConfig runtime_config_;
   ProcessedTokens processed_tokens_;
   bool ran_decode_ = false;
+  // DecodeLogits' buffer (vocab floats), allocated once: each call returns a
+  // reference to it, valid until the next decode step overwrites it (the
+  // engine samples from it before it decodes again)
+  std::optional<::litert::TensorBuffer> logits_buffer_;
   // npu_dsl.trace / NPUDSL_TRACE: the ids evaluated, on stderr (the CLI hides
   // INFO logs)
   bool trace_ = false;

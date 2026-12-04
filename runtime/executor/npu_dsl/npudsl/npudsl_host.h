@@ -113,12 +113,19 @@ size_t npudsl_lm_position(const npudsl_lm * lm);
 uint32_t npudsl_lm_n_ctx(const npudsl_lm * lm);
 
 /* Evaluate `n` tokens after the current position: a decode step for n == 1, else prefill in chunks of the package's
- * max_tokens. Afterwards npudsl_lm_logits holds the last token's FP32 logits. Errors leave the position at the last
- * completed chunk (check npudsl_lm_position); a device error poisons the lm. */
+ * max_tokens (only the last chunk computes logits). Afterwards npudsl_lm_logits / npudsl_lm_argmax give the last
+ * token's. Errors leave the position at the last completed chunk (check npudsl_lm_position); a device error (a
+ * nonfinite logit included) poisons the lm. */
 int npudsl_lm_append(npudsl_lm * lm, const uint32_t * tokens, size_t n);
-/* `vocab` logits of the last appended token; NULL when no token was appended since open, reset or rewind */
+/* npudsl_lm_append for tokens whose logits nobody reads (a prompt whose last token the host evaluates later, a
+ * replay): every chunk only fills the state, so a prefill kernel that only fills the caches needs no decode launch.
+ * Afterwards there are no logits (npudsl_lm_logits NULL, npudsl_lm_argmax -1). */
+int npudsl_lm_fill(npudsl_lm * lm, const uint32_t * tokens, size_t n);
+/* `vocab` FP32 logits of the last appended token, converted (and softcapped) at the first call after the append;
+ * NULL when no token was appended since open, reset, rewind, restore or a fill. */
 const float * npudsl_lm_logits(const npudsl_lm * lm);
-/* the greedy next token: the kernels' own argmax when the package has one, else the logits' (-1 without logits) */
+/* the greedy next token: the kernels' own argmax when the package has one (no logits are converted), else the
+ * logits' (-1 without logits) */
 int64_t npudsl_lm_argmax(const npudsl_lm * lm);
 /* Back to `pos` <= position: the state of the first `pos` tokens. When the runner can go back there
  * (npudsl_runner_can_rewind_to: KV caches) it drops the later positions; otherwise (recurrent state, a sliding window
@@ -207,6 +214,8 @@ typedef struct npudsl_host_api {
     uint64_t (*lm_snapshot_bytes)(const npudsl_lm *);
     int (*lm_snapshot)(npudsl_lm *, void *, uint64_t);
     int (*lm_restore)(npudsl_lm *, const void *, uint64_t);
+    /* appended after the first release: present when struct_size covers it */
+    int (*lm_fill)(npudsl_lm *, const uint32_t *, size_t);
 } npudsl_host_api;
 
 NPUDSL_EXPORT const npudsl_host_api * npudsl_get_host_api(void);

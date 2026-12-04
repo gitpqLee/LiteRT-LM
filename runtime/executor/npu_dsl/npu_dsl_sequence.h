@@ -73,6 +73,12 @@ class Sequence {
 
  private:
   Error LmError(int rc) const { return {rc, api_->lm_error(lm_)}; }
+  // lm_fill is a later member of the table: older libraries lack it
+  bool HasFill() const {
+    return api_->struct_size >= offsetof(npudsl_host_api, lm_fill) +
+                                    sizeof(api_->lm_fill) &&
+           api_->lm_fill != nullptr;
+  }
 
   const npudsl_host_api* api_;
   npudsl_lm* lm_;
