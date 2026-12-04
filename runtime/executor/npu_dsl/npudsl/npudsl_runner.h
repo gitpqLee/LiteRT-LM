@@ -101,8 +101,8 @@ typedef struct npudsl_counts {
 typedef struct npudsl_timing {
     size_t struct_size;
     uint64_t device_us;         /* last eval: submission, wait and status check */
-    uint64_t publish_us;        /* last eval: logits copied out of NPU memory and checked, plus their conversion by
-                                   npudsl_runner_logits when it ran (eval converts, step leaves it to the caller) */
+    uint64_t publish_us;        /* last eval: logits read out of NPU memory, checked and converted (a step with a
+                                   kernel argmax reads one logit; npudsl_runner_logits adds the rest when it runs) */
 } npudsl_timing;
 
 /* Where setting a runner up went (create .. prepare), for diagnostics. */
@@ -180,14 +180,18 @@ int npudsl_runner_prepare(npudsl_runner * runner);
  * unchanged. */
 int npudsl_runner_eval(npudsl_runner * runner, const uint32_t * tokens, size_t n, size_t pos,
                        float * logits, size_t n_vocab);
-/* npudsl_runner_eval without publishing: the last token's logits stay in the runner, copied out of NPU memory and
- * checked (a nonfinite logit is NPUDSL_EDEVICE here), until npudsl_runner_logits converts them or the next evaluation,
- * reset, rewind or restore drops them. A greedy host reads npudsl_runner_last_token instead and pays no conversion. */
+/* npudsl_runner_eval without publishing: the last token's logits stay in NPU memory until npudsl_runner_logits copies,
+ * checks and converts them or the next evaluation, reset, rewind or restore drops them. A greedy host reads
+ * npudsl_runner_last_token instead and reads no logits (NPU memory is slow for the host): with a kernel argmax
+ * (token_out) the step checks only that token's logit, so a NaN that reached the hidden state is NPUDSL_EDEVICE here
+ * and a lone nonfinite logit elsewhere only at npudsl_runner_logits; without one, it copies and checks them all. */
 int npudsl_runner_step(npudsl_runner * runner, const uint32_t * tokens, size_t n, size_t pos);
 /* Evaluate `n` tokens at `pos` for their state only (a prompt chunk whose logits nobody reads): a prefill kernel that
  * only fills the caches takes all n (no decode launch for the last); afterwards there are no logits and no token. */
 int npudsl_runner_fill(npudsl_runner * runner, const uint32_t * tokens, size_t n, size_t pos);
-/* The last step's (or eval's) `n_vocab` FP32 logits, after the softcap; NPUDSL_ESTATE when there are none. */
+/* The last step's (or eval's) `n_vocab` FP32 logits, after the softcap; NPUDSL_ESTATE when there are none. The first
+ * call after a step copies them out of NPU memory and checks every value (NPUDSL_EDEVICE, poisoning, if one is not
+ * finite). */
 int npudsl_runner_logits(npudsl_runner * runner, float * logits, size_t n_vocab);
 int npudsl_runner_reset(npudsl_runner * runner);   /* all state zero again (positional states: only the positions written since the last reset), position 0; counters kept */
 /* Move back to `pos` (<= npudsl_runner_position): the state becomes the state of the first `pos` tokens, as if the
